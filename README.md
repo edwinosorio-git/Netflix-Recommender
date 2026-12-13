@@ -1,4 +1,4 @@
-# Recomendador de películas y series de Netflix
+# Netflix Recommender 
 
 App web que recomienda títulos del catálogo de Netflix de tres formas: **por tema** ("heist bank robbery"), **parecidos a un título** ("Narcos") o **según tu perfil** (varios títulos que te gustaron y, si quieres, alguno que no). Tiene filtros de tipo, género y año.
 
