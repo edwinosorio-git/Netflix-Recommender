@@ -65,6 +65,7 @@ v2_pegado = motor.Recomendador(usar_metadatos=False)
 v2_pegado.df = df
 v2_pegado.tfidf = TfidfVectorizer(ngram_range=(1, 3), min_df=2, max_df=0.8)
 v2_pegado.vectores = normalize(v2_pegado.tfidf.fit_transform(pegado)).tocsr()
+v2_pegado._preparar_explicaciones()
 resultados["Metadatos pegados al texto (descartada)"] = calificar(v2_pegado.vecinos())
 
 # Versión final: descripción y metadatos como dos bloques separados (metadatos con peso 0,7).
@@ -111,13 +112,41 @@ fig.savefig(IMG / "evaluacion.png")
 plt.show()
 
 # %% [markdown]
+# ## Más variedad sin perder parecido
+#
+# Con *The Great British Baking Show*, las recomendaciones más parecidas son otras temporadas del
+# mismo programa. La app reordena con **Maximal Marginal Relevance**: en cada paso elige el
+# título que mejor equilibra parecido con la consulta y diferencia con lo ya elegido. Mido el
+# efecto en 800 títulos al azar.
+
+# %%
+muestra = np.random.default_rng(1).choice(len(df), 800, replace=False)
+todos = np.ones(len(df), dtype=bool)
+filas = []
+for d in [0.0, 0.2, 0.3, 0.5]:
+    comparte, casi = [], []
+    for i in muestra:
+        puntajes = (v2.vectores @ v2.vectores[i].T).toarray().ravel()
+        idx = v2._top(puntajes, todos, 10, excluir=i, diversidad=d).index.to_numpy()
+        comparte.append(np.mean([bool(G[i] & G[j]) for j in idx]))
+        S = (v2.vectores[idx] @ v2.vectores[idx].T).toarray()
+        casi.append((S[np.triu_indices(len(idx), 1)] > 0.4).sum())
+    filas.append({"Diversidad": d, "Comparten género": np.mean(comparte),
+                  "Pares casi repetidos por lista": np.mean(casi)})
+pd.DataFrame(filas).set_index("Diversidad").round(3)
+
+# %% [markdown]
+# Con diversidad **0,3**, la proporción que comparte género no cambia y los pares de
+# recomendaciones casi repetidas bajan casi a la mitad. Es el valor por defecto de la app
+# (casilla "Más variedad").
+#
 # ## Ejemplos
 
 # %%
 for titulo in ["Narcos", "Breaking Bad", "Stranger Things", "The Great British Baking Show"]:
     print(f"\n{titulo}")
     for nombre, modelo in [("  v1", v1), ("  pegado", v2_pegado), ("  v2", v2)]:
-        recs = modelo.similares(titulo, n=5)["title"].tolist()
+        recs = modelo.similares(titulo, n=5, diversidad=0)["title"].tolist()
         print(f"{nombre}: {', '.join(recs)}")
 
 # %% [markdown]
@@ -129,7 +158,7 @@ for titulo in ["Narcos", "Breaking Bad", "Stranger Things", "The Great British B
 
 # %%
 res = v2.por_perfil(["Narcos", "Breaking Bad", "Ozark"], n=8)
-res[["title", "tipo", "parecido_a"]]
+res[["title", "parecido_a", "porque"]]
 
 # %% [markdown]
 # La versión 2 no gana en cada caso: con *Stranger Things* ninguna variante acierta, porque

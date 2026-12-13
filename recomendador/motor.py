@@ -95,6 +95,7 @@ class Recomendador:
     """
     usar_metadatos: bool = True
     peso_metadatos: float = 0.7
+    diversidad: float = 0.3
     df: pd.DataFrame = field(init=False, repr=False)
 
     @staticmethod
@@ -113,7 +114,46 @@ class Recomendador:
             bloques.append(self.peso_metadatos
                            * normalize(self.tfidf_meta.fit_transform(self.metadatos(self.df))))
         self.vectores = normalize(sp.hstack(bloques)).tocsr()
+        self._preparar_explicaciones()
         return self
+
+    # --- explicaciones ---------------------------------------------------------------
+    def _preparar_explicaciones(self):
+        """Nombre legible y tipo (palabra, director, actor, país) de cada rasgo del vector."""
+        palabras = list(self.tfidf.get_feature_names_out())
+        self._nombres, self._clase = palabras, ["palabra"] * len(palabras)
+        if not self.usar_metadatos:
+            return
+        legible = {}
+        for columna, clase, maximo in [("director", "director", None), ("cast", "actor", 4),
+                                       ("country", "país", 2)]:
+            for valor in self.df[columna].dropna():
+                for nombre in [x.strip() for x in str(valor).split(",") if x.strip()][:maximo]:
+                    legible.setdefault(re.sub(r"\W+", "_", nombre.lower()), (nombre, clase))
+        for token in self.tfidf_meta.get_feature_names_out():
+            nombre, clase = legible.get(token, (token.replace("_", " ").title(), "actor"))
+            self._nombres.append(nombre)
+            self._clase.append(clase)
+
+    def explicar(self, i: int, j: int, maximo: int = 4) -> str:
+        """Qué tienen en común dos títulos, según lo que más pesó en su similitud."""
+        aporte = self.vectores[i].multiply(self.vectores[j]).tocoo()
+        orden = np.argsort(-aporte.data)
+        grupos = {"actor": [], "director": [], "país": [], "palabra": []}
+        vistas = set()
+        for k in orden:
+            rasgo = int(aporte.col[k])
+            clase, nombre = self._clase[rasgo], self._nombres[rasgo]
+            if clase == "palabra":
+                partes = set(nombre.split())
+                if partes <= vistas:  # "drug" ya está dentro de "drug cartel"
+                    continue
+                vistas |= partes
+            if nombre not in grupos[clase] and len(grupos[clase]) < maximo:
+                grupos[clase].append(nombre)
+        etiquetas = [("actor", "Reparto"), ("director", "Dirección"), ("país", "País"),
+                     ("palabra", "Temas")]
+        return " · ".join(f"{t}: {', '.join(grupos[c])}" for c, t in etiquetas if grupos[c])
 
     # --- consultas -----------------------------------------------------------------
     def _vector_texto(self, texto: str):
@@ -136,37 +176,58 @@ class Recomendador:
             m &= (self.df["release_year"] <= anio_max).to_numpy()
         return m
 
-    def _top(self, puntajes, mascara, n, excluir=None):
+    def _top(self, puntajes, mascara, n, excluir=None, diversidad=None):
+        diversidad = self.diversidad if diversidad is None else diversidad
         puntajes = np.where(mascara, puntajes, -np.inf)
         if excluir is not None:
             puntajes[excluir] = -np.inf
-        orden = np.argsort(-puntajes)[:n]
-        orden = [i for i in orden if np.isfinite(puntajes[i]) and puntajes[i] > 0]
+        candidatos = [i for i in np.argsort(-puntajes)[:max(n * 5, 40)]
+                      if np.isfinite(puntajes[i]) and puntajes[i] > 0]
+        orden = self._diversificar(candidatos, puntajes, n, diversidad) if diversidad > 0 else candidatos[:n]
         res = self.df.iloc[orden].copy()
         res["similitud"] = puntajes[orden]
         return res
 
-    def buscar(self, texto: str, n: int = 8, minimo: float = 0.05, **filtros) -> pd.DataFrame:
+    def _diversificar(self, candidatos, puntajes, n, diversidad):
+        """Maximal Marginal Relevance: en cada paso elige el candidato que mejor equilibra
+        parecido con la consulta y diferencia con lo ya elegido. Evita, por ejemplo, cinco
+        temporadas del mismo programa."""
+        if not candidatos:
+            return []
+        entre = (self.vectores[candidatos] @ self.vectores[candidatos].T).toarray()
+        relevancia = puntajes[candidatos] / puntajes[candidatos[0]]
+        elegidos = [0]
+        while len(elegidos) < min(n, len(candidatos)):
+            resto = [c for c in range(len(candidatos)) if c not in elegidos]
+            redundancia = entre[np.ix_(resto, elegidos)].max(axis=1)
+            valor = (1 - diversidad) * relevancia[resto] - diversidad * redundancia
+            elegidos.append(resto[int(np.argmax(valor))])
+        return [candidatos[c] for c in elegidos]
+
+    def buscar(self, texto: str, n: int = 8, minimo: float = 0.05, diversidad=None,
+               **filtros) -> pd.DataFrame:
         """Títulos cuya descripción y metadatos se parecen a un texto libre (en inglés)."""
         if not limpiar(texto):
             return self.df.iloc[0:0].assign(similitud=[])
         puntajes = (self.vectores @ self._vector_texto(texto).T).toarray().ravel()
-        res = self._top(puntajes, self._mascara(**filtros), n)
+        res = self._top(puntajes, self._mascara(**filtros), n, diversidad=diversidad)
         res = res[res["similitud"] >= minimo]
         res["coincidencias"] = res["description"].map(lambda d: coincidencias(texto, d))
         return res
 
-    def similares(self, titulo: str, n: int = 8, **filtros) -> pd.DataFrame:
+    def similares(self, titulo: str, n: int = 8, diversidad=None, **filtros) -> pd.DataFrame:
         """Títulos más parecidos a uno del catálogo."""
         idx = self.indice(titulo)
         puntajes = (self.vectores @ self.vectores[idx].T).toarray().ravel()
-        res = self._top(puntajes, self._mascara(**filtros), n, excluir=idx)
+        res = self._top(puntajes, self._mascara(**filtros), n, excluir=idx, diversidad=diversidad)
         base = set(self.df.at[idx, "generos"])
         res["en_comun"] = res["generos"].map(lambda gs: [g for g in gs if g in base])
+        res["porque"] = [self.explicar(idx, i) for i in res.index]
         return res
 
     def por_perfil(self, me_gustan: list[str], no_me_gustan: list[str] | None = None,
-                   n: int = 8, peso_negativo: float = 0.25, **filtros) -> pd.DataFrame:
+                   n: int = 8, peso_negativo: float = 0.25, diversidad=None,
+                   **filtros) -> pd.DataFrame:
         """Recomienda a partir de varios títulos.
 
         Cada candidato se puntúa por su parecido con el título elegido más cercano (70 %) y con
@@ -181,11 +242,14 @@ class Recomendador:
         puntajes = 0.7 * sims.max(axis=0) + 0.3 * sims.mean(axis=0)
         if negativos:
             puntajes -= peso_negativo * (self.vectores[negativos] @ self.vectores.T).toarray().max(axis=0)
-        res = self._top(puntajes, self._mascara(**filtros), n, excluir=positivos + negativos)
+        res = self._top(puntajes, self._mascara(**filtros), n, excluir=positivos + negativos,
+                        diversidad=diversidad)
         elegidos = [set(self.df.at[i, "generos"]) for i in positivos]
         res["en_comun"] = res["generos"].map(
             lambda gs: [g for g in gs if any(g in e for e in elegidos)])
-        res["parecido_a"] = [self.df.at[positivos[int(np.argmax(sims[:, i]))], "title"] for i in res.index]
+        cercano = {i: positivos[int(np.argmax(sims[:, i]))] for i in res.index}
+        res["parecido_a"] = [self.df.at[cercano[i], "title"] for i in res.index]
+        res["porque"] = [self.explicar(cercano[i], i) for i in res.index]
         return res
 
     def indice(self, titulo: str) -> int:

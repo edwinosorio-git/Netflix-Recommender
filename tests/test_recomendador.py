@@ -180,3 +180,24 @@ def test_error_de_red_no_rompe_la_app(monkeypatch, sin_llaves):
 
     monkeypatch.setattr(posters.requests, "get", falla)
     assert posters.info_varios([("X", 2020, "Película")]) == [{}]
+
+
+def test_explicacion_nombra_directora_reparto_y_pais(modelo):
+    i, j = modelo.indice("Spy Story"), modelo.indice("Agent Zero")
+    texto = modelo.explicar(i, j)
+    assert "Dirección: Ana Ruiz" in texto and "Actor Uno" in texto and "Colombia" in texto
+
+
+def test_explicacion_no_repite_palabras_de_una_frase(modelo):
+    texto = modelo.explicar(modelo.indice("Spy Story"), modelo.indice("Secret Mission"))
+    temas = texto.split("Temas: ")[-1].split(", ")
+    for frase in temas:
+        for otra in temas:
+            assert frase == otra or not set(otra.split()) <= set(frase.split())
+
+
+def test_diversidad_cambia_el_orden_pero_no_los_filtros(modelo):
+    sin = modelo.similares("Spy Story", n=3, diversidad=0)
+    con = modelo.similares("Spy Story", n=3, diversidad=0.9, tipo="Película")
+    assert set(con["tipo"]) == {"Película"}
+    assert sin.iloc[0]["title"] == con.iloc[0]["title"]  # el más parecido siempre va primero
