@@ -2,7 +2,7 @@
 
 App web que recomienda títulos del catálogo de Netflix de tres formas: **por tema** ("heist bank robbery"), **parecidos a un título** ("Narcos") o **según tu perfil** (varios títulos que te gustaron y, si quieres, alguno que no). Tiene filtros de tipo, género y año.
 
-**[Probar la app](https://huggingface.co/spaces/ENLACE-DEL-SPACE)** · Python · scikit-learn · Gradio
+**[Probar la app](https://huggingface.co/spaces/EDWINBYKER/Recomendador-netflix)** · Python · scikit-learn · Gradio
 
 ![Recomendaciones según un perfil de gustos](docs/img/app-perfil.png)
 
