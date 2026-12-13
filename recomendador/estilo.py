@@ -44,11 +44,14 @@ def tema() -> gr.themes.Base:
         "panel_background_fill": SUPERFICIE, "table_even_background_fill": SUPERFICIE,
         "table_odd_background_fill": TARJETA, "shadow_drop": "none", "block_shadow": "none",
     }
+    # Un solo set(): en Gradio 6 cada llamada a set() devuelve a su valor por defecto algunas
+    # claves que no recibe (p. ej. background_fill_primary, el fondo de las listas desplegables).
+    ajustes = {}
     for clave, valor in valores.items():
-        ajustes = {clave: valor}
+        ajustes[clave] = valor
         if hasattr(t, f"{clave}_dark"):
             ajustes[f"{clave}_dark"] = valor
-        t.set(**ajustes)
+    t.set(**ajustes)
     return t
 
 
@@ -94,6 +97,11 @@ footer {{opacity: .6;}}
 
 /* --- Pestañas --------------------------------------------------------------------- */
 button[role=tab] {{font-weight: 500; white-space: nowrap;}}
+/* Listas desplegables: fondo oscuro, texto claro y opción activa en morado */
+.options {{background: {TARJETA} !important; border: 1px solid {BORDE} !important;
+           box-shadow: 0 12px 32px rgba(0,0,0,.45) !important;}}
+.options .item {{color: {TEXTO} !important;}}
+.options .item:hover, .options .item.active, .options .item[aria-selected=true] {{background: #3b2f6b !important; color: #fff !important;}}
 [role=tablist] {{overflow-x: auto; scrollbar-width: none; min-width: 0; max-width: 100%;}}
 .gradio-container, .gradio-container .column, .gradio-container .row {{min-width: 0;}}
 button[role=tab][aria-selected=true] {{color: {MORADO_CLARO} !important;}}
